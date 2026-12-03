@@ -402,9 +402,12 @@ def instrument_setup(overrides: dict | None) -> str:
 
 
 def start_run(name: str, seed: int, p: dict, overrides: dict, fec: dict | None, compile_fn,
-              phase_timing: bool = False, instrument: bool = False) -> dict:
+              phase_timing: bool = False, instrument: bool = False, compare: bool = False,
+              exact: bool = False) -> dict:
     """The steps every engine shares: checks, split + z-score (option A), FEC sampling and evaluator.
-    FEC run k uses the same seed as baseline run k (paired, option 1)."""
+    FEC run k uses the same seed as baseline run k (paired, option 1).
+    compare: a run of the timed cache comparison (setup cache_compare*; phase timing allowed in every
+    method); exact: the exact text cache alone (no fec) or in front of FEC (with fec)."""
     import fec as fec_stage
     record = datasets.dataset_record(name)
     if not 2 <= record["n_classes"] <= grammar_stage.MAX_CLASSES:
@@ -414,14 +417,23 @@ def start_run(name: str, seed: int, p: dict, overrides: dict, fec: dict | None, 
     if not gpath.is_file():
         raise DatasetError(name, f"no grammar; run `python grammar.py build {name}`")
     train, test = split(X, y, seed, p["test_size"], True, info)
-    if phase_timing and (not fec or fec.get("diagnostic")):
+    if phase_timing and not compare and (not fec or fec.get("diagnostic")):
         raise DatasetError(name, "phase timing is for FEC timing runs only (--fraction, no --diagnostic)")
+    if exact and (not compare or instrument or (fec and fec.get("diagnostic"))):
+        raise DatasetError(name, "the exact cache is for --cache-compare timing runs only")
+    if compare and (instrument or (fec and fec.get("diagnostic"))):
+        raise DatasetError(name, "--cache-compare runs are timing runs (no --diagnostic, no --instrument)")
     if instrument and (not fec or not fec.get("diagnostic") or phase_timing):
         raise DatasetError(name, "instrument is for FEC diagnostic runs only (--fraction --diagnostic, no phase timing)")
     from measurement import PhaseClock
     clock = PhaseClock() if phase_timing else None
     run = {"record": record, "gpath": gpath, "train": train, "test": test, "start": time.perf_counter(),
-           "evaluate": BaselineEvaluator(compile_fn), "fec_fields": {}, "mode": "baseline", "phases": clock}
+           "evaluate": BaselineEvaluator(compile_fn, clock if compare else None), "fec_fields": {}, "mode": "baseline",
+           "phases": clock, "compare": compare}
+    if exact and not fec:                               # exact text cache alone
+        import fec as fec_stage
+        run["evaluate"] = fec_stage.ExactCacheEvaluator(compile_fn, clock)
+        run["mode"] = "exact"
     if fec:
         n = fec_stage.sample_size(float(fec["fraction"]), len(train[1]))
         sampler = fec.get("sampler", "farthest_point")
@@ -435,9 +447,9 @@ def start_run(name: str, seed: int, p: dict, overrides: dict, fec: dict | None, 
             labels, counts = np.unique(np.asarray(train[1])[rows_picked], return_counts=True)
             rec.fingerprint_class_counts = {str(int(c)): int(k) for c, k in zip(labels, counts)}
         run["evaluate"] = fec_stage.FECEvaluator(train[0][:, rows_picked], bool(fec.get("diagnostic")), compile_fn,
-                                                 phases=clock, instrument=rec)
+                                                 phases=clock, instrument=rec, exact=exact)
         run["rec"] = rec
-        run["mode"] = "fec_diagnostic" if fec.get("diagnostic") else "fec"
+        run["mode"] = "fec_diagnostic" if fec.get("diagnostic") else "exact_fec" if exact else "fec"
         run["fec_fields"] = {"sampler": sampler, "fraction": float(fec["fraction"]), "sample_size": n,
                              "sampling_time_sec": sampling_sec, "fps_from_cache": cache is not None,
                              "sample_rows": [int(i) for i in rows_picked]}    # positions in this run's training split
@@ -451,8 +463,10 @@ def finish_run(algorithm: str, name: str, seed: int, p: dict, overrides: dict, r
         run["fec_fields"].update(run["evaluate"].summary())
     best_per_gen = [g.pop("best_phenotype", None) for g in rows]   # own list: not a generations.csv column
     clock = run.get("phases")
+    import cache_compare
     out = {"algorithm": algorithm, "dataset": name, "seed": seed, "mode": run["mode"],
-           "setup": phase_setup(overrides) if clock else instrument_setup(overrides) if run.get("rec") else
+           "setup": cache_compare.setup(overrides, clock is not None) if run.get("compare") else
+           phase_setup(overrides) if clock else instrument_setup(overrides) if run.get("rec") else
            setup_id(overrides),
             "overrides": overrides, "params": p, "fec": run["fec_fields"],
             "table_checksum": run["record"]["checksum"], "corpus_version": datasets.corpus_version(),
@@ -466,6 +480,9 @@ def finish_run(algorithm: str, name: str, seed: int, p: dict, overrides: dict, r
             "wall_time_sec": time.perf_counter() - run["start"]}
     if clock:
         out["phases"] = clock.as_dict(out["measures"]["eval_time_sec"])
+    if run.get("compare"):                             # memory of the whole process, every method
+        import instrument
+        out["peak_rss_bytes"] = instrument.peak_rss_bytes()
     if run.get("rec") is not None:                     # per-run fields; logs go beside the run file
         import instrument
         out["instrument"] = run["rec"].run_fields(instrument.peak_rss_bytes())
@@ -474,16 +491,21 @@ def finish_run(algorithm: str, name: str, seed: int, p: dict, overrides: dict, r
 
 
 def run(name: str, seed: int, params: dict | None = None, fec: dict | None = None,
-        save_individuals: bool = False, phase_timing: bool = False, instrument: bool = False) -> dict:
+        save_individuals: bool = False, phase_timing: bool = False, instrument: bool = False,
+        compare: bool = False, exact: bool = False) -> dict:
     """One GE run: baseline, or FEC with fec={"fraction", "sampler", "diagnostic", "fps_cache"}.
     save_individuals: keep every individual of every generation (save_result writes them beside the run)."""
     overrides = dict(params or {})
     p = {**PARAMS, **overrides}
     if p["min_init_depth"] is None:
         p["min_init_depth"] = recorded_depth(name)
-    r = start_run(name, seed, p, overrides, fec, compile_ge, phase_timing, instrument)
+    r = start_run(name, seed, p, overrides, fec, compile_ge, phase_timing, instrument, compare, exact)
     capped = True
-    if phase_timing or instrument:      # 017/reproduce the stored twin, made with or without the retry cap
+    if compare:                         # reproduce the stored twin (baseline or FEC), with or without the cap
+        twin_dir = "baseline" if not fec else f"fec_{fec.get('sampler', 'farthest_point')}_frac{float(fec['fraction']):g}"
+        tp = datasets.ROOT / "results" / "ge" / setup_id(overrides) / name / twin_dir / f"seed{seed}.json"
+        capped = not tp.is_file() or "cap_attempts" in json.loads(tp.read_text())
+    elif phase_timing or instrument:    # 017/reproduce the stored twin, made with or without the retry cap
         twin = twin_record("GE", name, seed, overrides, fec)
         capped = twin is None or "cap_attempts" in twin
     individuals = [] if save_individuals else None
@@ -500,12 +522,13 @@ INDIVIDUAL_COLUMNS = ("gen", "index", "phenotype", "fitness", "nodes", "depth", 
 
 
 def save_result(result: dict) -> Path:
-    tag = "baseline" if result["mode"] == "baseline" else \
+    tag = result["mode"] if result["mode"] in ("baseline", "exact") else \
         f"{result['mode']}_{result['fec']['sampler']}_frac{result['fec']['fraction']:g}"
     path = datasets.ROOT / "results" / result["algorithm"].lower() / result["setup"] / result["dataset"] / tag / \
         f"seed{result['seed']}.json"
-    if result["setup"].startswith((PHASE_SETUP, INSTRUMENT_SETUP)) and path.exists():
-        raise DatasetError(result["dataset"], f"{path} exists; phase-timing and instrumented runs are never overwritten")
+    if result["setup"].startswith((PHASE_SETUP, INSTRUMENT_SETUP, "cache_compare")) and path.exists():
+        raise DatasetError(result["dataset"], f"{path} exists; phase-timing, instrumented and cache-compare "
+                                              "runs are never overwritten")
     path.parent.mkdir(parents=True, exist_ok=True)
     logs = result.pop("instrument_logs", None)
     if logs is not None:                                # event logs beside the run, never in the JSON
@@ -631,6 +654,11 @@ def main(argv: list[str] | None = None) -> int:
                    help="time every phase of each evaluation (FEC timing runs only; setup phase_timing)")
     r.add_argument("--instrument", action="store_true",
                    help="record the effect of fake hits on the search (FEC diagnostic runs only; setup instrumented)")
+    r.add_argument("--cache-compare", action="store_true",
+                   help="a run of the timed cache comparison (setup cache_compare; with --phase-timing "
+                        "cache_compare_phase); checked against its stored twin")
+    r.add_argument("--exact-cache", action="store_true",
+                   help="exact text cache (alone, or in front of FEC with --fraction); needs --cache-compare")
     args = p.parse_args(argv)
     try:
         if args.command == "depth":
@@ -647,14 +675,21 @@ def main(argv: list[str] | None = None) -> int:
         fec_opts = {"fraction": args.fraction, "diagnostic": args.diagnostic, "sampler": args.sampler,
                     "fps_cache": args.fps_cache} if args.fraction else None
         result = run(args.name, args.seed, overrides, fec_opts, args.save_individuals, args.phase_timing,
-                     args.instrument)
+                     args.instrument, args.cache_compare, args.exact_cache)
         path = save_result(result)
         print(f"{args.name} seed {args.seed}: train error {result['best_train_error']:.4f}, "
               f"test error {result['best_test_error']:.4f}, {result['wall_time_sec']:.1f} s -> {path}")
         print(f"best: {result['best_phenotype']}")
         if result["fec"]:
             print("fec: " + ", ".join(f"{k} {v:.4g}" if isinstance(v, float) else f"{k} {v}" for k, v in result["fec"].items()))
-        if args.phase_timing:                           # must reproduce the stored twin
+        if args.cache_compare:                          # must reproduce the stored twin
+            import cache_compare
+            t = cache_compare.check_twin(path)
+            print(f"twin check: {'ok' if t['ok'] else 'MISMATCH ' + ', '.join(t['mismatches'])} ({t['twin']})")
+            if not t["ok"]:
+                print(f"FAIL {args.name} seed {args.seed}: cache-compare run differs from its stored twin")
+                return 1
+        elif args.phase_timing:                         # must reproduce the stored twin
             import phase_timing
             t = phase_timing.check_twin(path)
             print(f"twin check: {'ok' if t['ok'] else 'MISMATCH ' + ', '.join(t['mismatches'])} ({t['twin']})")

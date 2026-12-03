@@ -223,6 +223,18 @@ ok   exact/more-entries: §5.3: an exact cache would store more entries than FEC
 ok   exact/all-runs: §5.3: every configuration has its 30 instrumented runs
 ok   exact/gp-few: §5.5, §6: an exact cache would hit few GP evaluations (< 15% in every configuration)
 ok   exact/ge-binary-much: §5.5, §7: in GE on binary tables exact repeats alone accounted for much of the hit rate (median exact-cache rate >= half of FEC's at every fraction)
+ok   cc/GE/case-cover-accel: §6.3: FEC 5% was significantly slower than the exact cache on covertype and significantly faster on accelerometer
+ok   cc/GE/exact-same-accuracy: §5.7 GE: the exact cache gave the baseline's accuracy on every seed
+ok   cc/GP/exact-same-accuracy: §5.7 GP: the exact cache gave the baseline's accuracy on every seed
+ok   cc/both-never-slower: §5.7, §7: exact cache + FEC 5% was never significantly slower than the exact cache or FEC 5% alone
+ok   cc/repeat-split: §5.7: FEC 5% was slower than the exact cache only where exact repeats made up more of FEC's hits than on any dataset where it was faster
+ok   cc/gp-never-slower: §5.7: FEC 5% was not significantly slower than the exact cache on any GP dataset
+ok   cc/six-datasets: §5.7: the comparison reports the six selected datasets
+ok   cc/ge-binary-repeats: §7: in GE on binary data, exact repeats made up most of FEC's hits (every binary dataset)
+ok   cc/ge-binary-exact-enough: §7: in GE on binary data, the exact cache alone was about as fast or faster (FEC 5% not significantly faster on any binary dataset)
+ok   cc/ge-multi-most: §7: FEC 5% faster than the exact cache on most multiclass GE datasets
+ok   cc/gp-most: §7: FEC 5% faster than the exact cache on most GP datasets
+ok   cc/gp-fec-wins-more: §5.7, §6: FEC 5% beat the exact cache on more GP datasets than GE datasets
 ok   gegp-eq/mid-gp-faster: §6.7: where both kept their accuracy, GP was faster on every mid-sized table, its hits skipping programs larger than its misses (ratio > 1) while GE's were less than half the size of a miss
 ok   gegp-eq/large-ge-faster: §6.7: where both kept their accuracy on the large tables, GE was faster in every configuration and GP hit the cache less often
 ok   gegp-eq/work-orders-speed: §6.7: in every configuration where both kept their accuracy, the algorithm whose hits avoided more work had the larger S_T

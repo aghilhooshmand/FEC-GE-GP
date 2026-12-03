@@ -401,3 +401,44 @@ Only generations with at least one fake hit are counted. The diagnostic runs rec
 | `train_diff_abs_pp_end` | Table S20: mean absolute difference of the best training error, FEC minus baseline, last generation (pp). |
 | `train_diff_pp_end` | Table S20: mean difference of the best training error, FEC minus baseline, last generation (pp; above 0 = FEC worse). |
 | `test_diff_pp_end` | Table S20: mean difference of the test error of the best program, FEC minus baseline, last generation (pp). |
+
+## Table S21: FEC compared with an exact cache (`TableS21_exact_cache.csv`)
+
+| Column | Meaning |
+|---|---|
+| `algorithm` | GE (grammatical evolution) or GP (strongly typed genetic programming). |
+| `dataset` | Dataset name, as in Table 1 of the paper. |
+| `rows` | Number of rows of the dataset as used. |
+| `classes` | Number of classes. |
+| `method` | Fitness evaluator: no cache; exact cache (keyed on the program text, checked before compiling); FEC 5% (fingerprint of 5% random training rows); exact cache + FEC 5% (exact cache checked first, fingerprint only for a new text). |
+| `seeds` | Number of paired seeds (runs) behind the row. |
+| `wall_time_s` | Table S21: median whole-run wall time over the seeds (s). |
+| `eval_time_s` | Table S21: median fitness-evaluation time over the seeds (s): from the evaluator receiving a program to its fitness being ready, cache work included. |
+| `evaluator_calls` | Table S21: median number of fitness requests per run (every program evaluated, cached or not). |
+| `full_evals` | Table S21: median number of evaluations on the full training data per run. |
+| `fingerprint_evals` | Table S21: median number of evaluations on the fingerprint rows per run. |
+| `exact_hits` | Table S21: median number of requests answered by the exact cache per run. |
+| `fingerprint_hits` | Table S21: median number of requests answered by the fingerprint cache per run (for exact cache + FEC 5%: hits the exact cache did not find). |
+| `reuse_share` | Table S21: median share of requests answered by a cache (exact_hits + fingerprint_hits) / evaluator_calls. |
+| `operators_per_program` | Table S21: mean number of operators per program in the population, mean over generations and seeds. |
+| `speedup_wall_vs_none` | Table S21: median over seeds of the per-seed ratio whole-run wall time of no cache / that of the method (above 1: the method is faster). |
+| `speedup_wall_vs_none_lo` | Table S21: lower end of the 95% bootstrap interval of speedup_wall_vs_none (2000 resamples). |
+| `speedup_wall_vs_none_hi` | Table S21: upper end of the 95% bootstrap interval of speedup_wall_vs_none. |
+| `p_holm_wall_vs_none` | Table S21: Wilcoxon signed-rank p-value of the log per-seed ratios behind speedup_wall_vs_none, Holm-adjusted over the six datasets of one algorithm. |
+| `speedup_wall_vs_exact` | Table S21: median over seeds of the per-seed ratio whole-run wall time of the exact cache / that of the method (above 1: the method is faster). |
+| `speedup_wall_vs_exact_lo` | Table S21: lower end of the 95% bootstrap interval of speedup_wall_vs_exact (2000 resamples). |
+| `speedup_wall_vs_exact_hi` | Table S21: upper end of the 95% bootstrap interval of speedup_wall_vs_exact. |
+| `p_holm_wall_vs_exact` | Table S21: Wilcoxon signed-rank p-value of the log per-seed ratios behind speedup_wall_vs_exact, Holm-adjusted over the six datasets of one algorithm. |
+| `speedup_eval_vs_none` | Table S21: median over seeds of the per-seed ratio fitness-evaluation time of no cache / that of the method (above 1: the method is faster). |
+| `speedup_eval_vs_none_lo` | Table S21: lower end of the 95% bootstrap interval of speedup_eval_vs_none (2000 resamples). |
+| `speedup_eval_vs_none_hi` | Table S21: upper end of the 95% bootstrap interval of speedup_eval_vs_none. |
+| `p_holm_eval_vs_none` | Table S21: Wilcoxon signed-rank p-value of the log per-seed ratios behind speedup_eval_vs_none, Holm-adjusted over the six datasets of one algorithm. |
+| `speedup_eval_vs_exact` | Table S21: median over seeds of the per-seed ratio fitness-evaluation time of the exact cache / that of the method (above 1: the method is faster). |
+| `speedup_eval_vs_exact_lo` | Table S21: lower end of the 95% bootstrap interval of speedup_eval_vs_exact (2000 resamples). |
+| `speedup_eval_vs_exact_hi` | Table S21: upper end of the 95% bootstrap interval of speedup_eval_vs_exact. |
+| `p_holm_eval_vs_exact` | Table S21: Wilcoxon signed-rank p-value of the log per-seed ratios behind speedup_eval_vs_exact, Holm-adjusted over the six datasets of one algorithm. |
+| `test_acc_diff_pp` | Table S21: median over seeds of the test-accuracy difference, method minus no cache, same seed (percentage points). |
+| `peak_rss_ratio` | Table S21: median over seeds of the peak resident memory of the whole process, method / no cache, same seed. |
+| `fingerprint_time_share` | Table S21: median share of the run time spent evaluating programs on the fingerprint rows and building fingerprint keys (phase-timed runs). |
+| `exact_key_time_share` | Table S21: median share of the run time spent building exact-cache keys and looking them up (phase-timed runs). |
+| `eval_saved_per_fp_second` | Table S21, FEC 5% rows: median over seeds of (full-evaluation and compile time of no cache minus that of FEC 5%) / (fingerprint and cache-lookup time of FEC 5%), phase-timed runs; above 1: the fingerprint saved more than it cost. |

@@ -20,6 +20,7 @@ results/store/*
 !results/store/phase_timing.csv.gz
 !results/store/instrumented_runs.csv
 !results/store/instrumented_generations.csv.gz
+!results/store/cache_compare.csv.gz
 logs/
 release_assets/
 rebuilt/

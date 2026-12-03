@@ -211,14 +211,94 @@ def cache_key(outputs: np.ndarray) -> str:
     return hashlib.blake2b(np.round(outputs, 6).tobytes(), digest_size=16).hexdigest()
 
 
+class ExactCacheEvaluator:
+    """a conventional exact cache, keyed on the program text (GE phenotype, GP tree string). The key is
+    looked up before compiling; a hit returns the stored fitness, a miss compiles, evaluates on all training rows
+    and stores the value. Only non-NaN values are stored (FEC's rule), so an invalid program is evaluated again,
+    as in the baseline. The same text always has the same fitness, so a run retraces the baseline of its seed."""
+
+    def __init__(self, compile_fn=None, phases=None) -> None:
+        from measurement import Meter
+        self.compile = compile_fn or ge.compile_ge
+        self.fitness: dict[str, float] = {}
+        self.meter = Meter()
+        self.phases = phases
+        self.total = {"exact_hits": 0, "misses": 0}
+        self.gen = dict.fromkeys(self.total, 0)
+        self.last_outcome = ""
+
+    def __call__(self, ind, points) -> tuple[float]:
+        m, ph = self.meter, self.phases
+        m.start()
+        if ph:
+            ph.begin()
+        if getattr(ind, "invalid", False):             # GE: not mapped; the baseline returns NaN here too
+            if ph:
+                ph.lap("invalid")
+                ph.count("n_invalid")
+            m.stop()
+            self.last_outcome = "invalid"
+            return (float("nan"),)
+        text = ge.text_of(ind)
+        if ph:
+            ph.lap("exact_key")
+        cached = self.fitness.get(text)
+        if ph:
+            ph.lap("exact_lookup")
+        if cached is not None:
+            if ph:
+                ph.count("n_exact_hits")
+            m.stop()
+            self._count("exact_hits")
+            self.last_outcome = "exact_hit"
+            return (cached,)
+        run = self.compile(ind)
+        if ph:
+            ph.lap("compile")
+        value = ge.error_of(run, points)
+        if ph:
+            ph.lap("full_eval")
+            ph.count("n_misses")
+        if not np.isnan(value):
+            self.fitness[text] = value
+        if ph:
+            ph.lap("store")
+        m.stop()
+        m.add_full(text, len(points[1]))
+        self._count("misses")
+        self.last_outcome = "miss"
+        return (value,)
+
+    def _count(self, what: str) -> None:
+        self.total[what] += 1
+        self.gen[what] += 1
+
+    def generation_stats(self) -> dict:
+        out = {**{f"exact_{k}" if k == "misses" else k: v for k, v in self.gen.items()},
+               "exact_cache_size": len(self.fitness)}
+        if self.phases:
+            out.update(self.phases.generation_stats())
+        self.gen = dict.fromkeys(self.total, 0)
+        return out
+
+    def summary(self) -> dict:
+        n = self.total["exact_hits"] + self.total["misses"]
+        return {"cache": "exact", **self.total, "exact_hit_rate": self.total["exact_hits"] / n if n else float("nan"),
+                "exact_cache_size": len(self.fitness)}
+
+
 class FECEvaluator:
     """Callable(ind, points_train) -> (fitness,) with a behaviour cache; see the module docstring."""
 
     def __init__(self, sample_x: np.ndarray, diagnostic: bool = False, compile_fn=None, phases=None,
-                 instrument=None) -> None:
+                 instrument=None, exact: bool = False) -> None:
         """compile_fn(individual) -> x -> outputs (None if invalid), or None for an invalid individual;
         GE's by default (GP passes its own). Called once per evaluation: the same compiled individual
-        runs on the fingerprint rows and, on a miss, on the training rows. phases: a measurement.PhaseClock or None; it only reads the clock, so a run evolves the same with or without it."""
+        runs on the fingerprint rows and, on a miss, on the training rows. phases: a measurement.PhaseClock or None; it only reads the clock, so a run evolves the same with or without it.
+        exact: an exact text cache in front of the fingerprint. It stores, for each program text, the
+        non-NaN value FEC returned for it (hit or miss). FEC itself returns that same value for a repeated text
+        (same text -> same fingerprint key, and a stored key is never overwritten), so the run evolves exactly
+        like plain FEC of the same seed; only the fingerprint step of exact repeats is skipped."""
         self.compile = compile_fn or ge.compile_ge
         self.full_fitness = lambda run, points: ge.error_of(run, points)
         self.sample_x = np.asarray(sample_x, dtype=np.float64)
@@ -237,6 +317,12 @@ class FECEvaluator:
         self.rec = instrument                          # instrument.Recorder or None: recording only
         self.entry_id: dict[str, int] = {}             # key -> entry number and the entry's compiled program
         self.entry_run: dict[str, object] = {}         # (its labels are recomputed at a fake hit, never stored)
+        if exact and (diagnostic or instrument is not None):
+            raise ValueError("the exact layer is for FEC timing runs only")
+        self.exact: dict[str, float] | None = {} if exact else None
+        if exact:                                      # counters only in 020 runs: plain FEC records stay as before
+            self.total["exact_hits"] = 0
+            self.gen["exact_hits"] = 0
 
     def _reset_generation(self) -> None:
         self.gen_keys: set[str] = set()
@@ -248,6 +334,21 @@ class FECEvaluator:
         m.start()                                      # evaluation time (measurement.py) starts
         if ph:
             ph.begin()
+        text = None
+        if self.exact is not None and not getattr(ind, "invalid", False):    # exact layer first
+            text = ge.text_of(ind)
+            if ph:
+                ph.lap("exact_key")
+            cached = self.exact.get(text)
+            if ph:
+                ph.lap("exact_lookup")
+            if cached is not None:
+                if ph:
+                    ph.count("n_exact_hits")
+                m.stop()
+                self._count("exact_hits")
+                self.last_outcome = "exact_hit"
+                return (cached,)
         run = self.compile(ind)
         self.last_outcome = "invalid"
         if run is None:                                # invalid individual (GE: not mapped)
@@ -260,7 +361,8 @@ class FECEvaluator:
             return (float("nan"),)
         if ph:
             ph.lap("compile")
-        text = ge.text_of(ind)
+        if text is None:
+            text = ge.text_of(ind)
         if self.rec:
             self.rec.exact_lookup(text)                # shadow exact cache (never used for a fitness)
         outputs = run(self.sample_x)
@@ -289,6 +391,8 @@ class FECEvaluator:
             ph.lap("lookup")
         if found:
             cached = self.fitness[key]
+            if self.exact is not None:                 # the value FEC gives this text from now on
+                self.exact[text] = cached
             if ph:
                 ph.lap("hit_return")
                 ph.count("n_hits")
@@ -319,6 +423,8 @@ class FECEvaluator:
         if not np.isnan(value):
             self.fitness[key] = value
             self.phenotype[key] = text
+            if self.exact is not None:
+                self.exact[text] = value
             if self.rec:
                 self.entry_id[key] = self.rec.new_entry(value, size, None if labels is None else
                                                         __import__("instrument").label_hash(labels))
@@ -365,6 +471,8 @@ class FECEvaluator:
         out = {**{f"fec_{k}": v for k, v in self.gen.items()}, "fec_cache_size": len(self.fitness),
                "fec_unique_keys": len(self.gen_keys), "fec_hit_operators": mean(self.gen_size["hit"]),
                "fec_miss_operators": mean(self.gen_size["miss"])}
+        if self.exact is not None:
+            out["fec_exact_cache_size"] = len(self.exact)
         if not self.diagnostic:
             del out["fec_fake_hits"]
         else:                                          # cached - full fitness on this generation's hits
@@ -381,6 +489,10 @@ class FECEvaluator:
         n = self.total["hits"] + self.total["misses"]
         out = {**self.total, "hit_rate": self.total["hits"] / n if n else float("nan"),
                "cache_size": len(self.fitness)}
+        if self.exact is not None:                     # hit_rate stays the fingerprint layer's own
+            e = self.total["exact_hits"]
+            out.update(cache="exact_fec", exact_cache_size=len(self.exact),
+                       all_hit_rate=(e + self.total["hits"]) / (e + n) if e + n else float("nan"))
         if not self.diagnostic:
             del out["fake_hits"]
         else:

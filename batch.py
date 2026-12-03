@@ -55,9 +55,13 @@ class Job:
     save_individuals: bool = False
     phase_timing: bool = False          # FEC timing runs with the phase clock, setup phase_timing
     instrument: bool = False            # instrumented diagnostic runs, setup instrumented
+    compare: bool = False               # timed cache comparison, setup cache_compare(_phase)
 
     @property
     def setup(self) -> str:
+        if self.compare:
+            import cache_compare
+            return cache_compare.setup(self.overrides, self.phase_timing)
         if self.phase_timing:
             return ge.phase_setup(self.overrides)
         return ge.instrument_setup(self.overrides) if self.instrument else ge.setup_id(self.overrides)
@@ -67,7 +71,7 @@ class Job:
         c = self.config
         if self.phase == "fps":
             return "fps"
-        return "baseline" if c["mode"] == "baseline" else f"{c['mode']}_{c['sampler']}_frac{c['fraction']:g}"
+        return c["mode"] if c["mode"] in ("baseline", "exact") else f"{c['mode']}_{c['sampler']}_frac{c['fraction']:g}"
 
     @property
     def out(self) -> Path:
@@ -92,13 +96,15 @@ class Job:
         c = self.config
         cmd = [sys.executable, "typed_gp.py" if self.algorithm == "GP" else "ge.py", "run", self.name, "--seed", str(self.seed)]
         cmd += [a for p in params for a in ("--param", p)]
-        if c["mode"] != "baseline":
+        if c["mode"] not in ("baseline", "exact"):
             cmd += ["--fraction", str(c["fraction"]), "--sampler", c["sampler"]]
             cmd += ["--diagnostic"] if c["mode"] == "fec_diagnostic" else []
             cmd += ["--fps-cache"] if c["sampler"] == "farthest_point" else []
         cmd += ["--save-individuals"] if self.save_individuals else []
         cmd += ["--phase-timing"] if self.phase_timing else []
         cmd += ["--instrument"] if self.instrument else []
+        cmd += ["--cache-compare"] if self.compare else []
+        cmd += ["--exact-cache"] if c["mode"] in ("exact", "exact_fec") else []
         return cmd
 
 
@@ -111,10 +117,17 @@ def plan(exp: dict, seeds=None) -> list[Job]:
     seeds = exp["seeds"] if seeds is None else seeds
     kw = {"overrides": exp["params"], "max_fraction": max(exp["fractions"]), "algorithm": exp.get("algorithm", "GE"),
           "save_individuals": exp.get("save_individuals", False), "phase_timing": exp.get("phase_timing", False),
-          "instrument": exp.get("instrument", False)}
+          "instrument": exp.get("instrument", False), "compare": exp.get("cache_compare", False)}
     names = exp["datasets"]
     modes = exp.get("modes", ["baseline", "fec", "fec_diagnostic"])
     jobs = [Job("fps", n, s, **kw) for s in seeds for n in names] if "farthest_point" in exp["samplers"] else []
+    if kw["compare"]:                   # the four methods of a seed, timing only, interleaved
+        for s in seeds:
+            for n in names:
+                cfgs = [{"mode": "baseline"}, {"mode": "exact"}] + configs(exp, "fec") + configs(exp, "exact_fec")
+                random.Random(f"{n}/{s}/compare").shuffle(cfgs)
+                jobs += [Job("timing", n, s, c, **kw) for c in cfgs]
+        return jobs
     for phase, mode, extra in (("timing", "fec", [{"mode": "baseline"}]), ("diagnostic", "fec_diagnostic", [])):
         if mode not in modes:
             continue
@@ -264,6 +277,15 @@ def status(exp: dict, workers: int) -> None:
 
 
 def check_pairs(exp: dict) -> int:
+    if exp.get("cache_compare"):                        # each run against its stored twin
+        import cache_compare
+        res = [cache_compare.check_twin(j.out) for j in plan(exp) if j.phase == "timing" and j.out.is_file()]
+        for r in res:
+            if not r["ok"]:
+                print(f"FAIL {r['path']}: {', '.join(r['mismatches'])}")
+        bad = sum(not r["ok"] for r in res)
+        print(f"check: {len(res) - bad} of {len(res)} cache-compare runs reproduce their stored twins")
+        return 1 if bad else 0
     if exp.get("instrument"):                           # each run against its stored timing and diagnostic twins
         import instrument
         res = [instrument.check_twin(j.out) for j in plan(exp) if j.phase == "diagnostic" and j.out.is_file()]

@@ -74,7 +74,7 @@ def in_category(name: str, category: str) -> bool:
     return name not in pmlb_datasets() and name not in pmlb_recipes()
 
 
-SEPARATE_SETUPS = ("phase_timing", "instrumented")   # 017, runs with their own tables, never in runs/generations
+SEPARATE_SETUPS = ("phase_timing", "instrumented", "cache_compare")   # 017, 019, own tables, never in runs/generations
 
 
 def run_datasets(category: str) -> list[str]:

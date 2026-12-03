@@ -14,7 +14,8 @@ evolution (GE, with GRAPE) and strongly typed genetic programming (GP, with DEAP
 |---|---|
 | v1.0.0 | as submitted |
 | v1.1.0 | revised: adds the instrumented runs (cache memory, selection, divergence from the baseline, exact-match cache), the code of every table and figure (`paper_tables.py`, `diagrams.py`, `figstyle.py`) with the published outputs in `paper/`, and `example.py` |
-| v1.2.0 | revised, final: the same runs and results as v1.1.0; figures drawn at the paper's print width with panel letters, the cost-model figure in the main text, the case studies as Supplementary File S2, and `paper_tables.py --figures` |
+| v1.2.0 | revised: the same runs and results as v1.1.0; figures drawn at the paper's print width with panel letters, the cost-model figure in the main text, the case studies as Supplementary File S2, and `paper_tables.py --figures` |
+| v1.3.0 | revised, final: the earlier runs and results unchanged, plus the timed comparison of FEC with an exact-match cache (`cache_compare.py`, its four experiment files, Figures 11 and 12, Supplementary Table S21 and its run files) |
 
 ## Checking the work in four steps
 
@@ -87,11 +88,11 @@ is attached to the release:
 
 ```bash
 curl -L -o results/store/generations.csv.gz \
-  https://github.com/aghilhooshmand/FEC-GE-GP/releases/download/v1.2.0/generations.csv.gz
+  https://github.com/aghilhooshmand/FEC-GE-GP/releases/download/v1.3.0/generations.csv.gz
 python paper_tables.py --check        # rebuild in a temporary folder and compare with paper/
 ```
 
-It ends with `check: 54 of 54 files identical`: the tables, figures, Supplementary Tables S1-S20 and
+It ends with `check: 57 of 57 files identical`: the tables, figures, Supplementary Tables S1-S21 and
 Figures S2-S4 rebuilt from the store are the ones in the paper. To look at the rebuilt files instead:
 
 ```bash
@@ -131,10 +132,11 @@ Where each item of the paper comes from (`paper_tables.py` unless stated):
 | Figure 7 | `tables/fig_hit_kinds.pdf` | `hit_kinds_figure` |
 | Figure 8 | `tables/fig_fake_acc.pdf` | `fake_acc_figure` |
 | Figures 9, 10 | `tables/fig_selection.pdf`, `tables/fig_divergence.pdf` | `selection_figure`, `trajectory_figure` |
-| Figure 11 | `tables/fig_fraction_tradeoff.pdf` | `fraction_tradeoff_figure` |
-| Figure 12 | `tables/fig_cost_model.pdf` | `cost_figure` |
-| Figure 13 | `tables/fig_case_mc.pdf` | `mc_figure` |
-| Figure 14 | `tables/fig_size_pairs.pdf` | `size_pair_figure` |
+| Figures 11, 12 | `tables/fig_cache_time.pdf`, `tables/fig_cache_compare.pdf` | `cache_compare.time_figure`, `cache_compare.figure` |
+| Figure 13 | `tables/fig_fraction_tradeoff.pdf` | `fraction_tradeoff_figure` |
+| Figure 14 | `tables/fig_cost_model.pdf` | `cost_figure` |
+| Figure 15 | `tables/fig_case_mc.pdf` | `mc_figure` |
+| Figure 16 | `tables/fig_size_pairs.pdf` | `size_pair_figure` |
 | File S2, Figures S2.1-S2.3 | `tables/fig_case_size.pdf`, `tables/fig_pair_codrna_covertype.pdf`, `tables/fig_pair_diabetes_run.pdf` | `case_figures`, `pair_figures` |
 | Table 1 | `tables/corpus.tex` | `corpus_tables` |
 | Table 4 | `tables/summary_by_config.tex` | `summary_table` |
@@ -143,7 +145,7 @@ Where each item of the paper comes from (`paper_tables.py` unless stated):
 | Table 7 | `tables/size_pairs.tex` | `size_pair_table` |
 | numbers in the text | `tables/numbers.tex` | `numbers` |
 | statements in the text | `tables/claims_check.txt` | `claims` |
-| Tables S1-S20, Figures S2-S4 | `supplementary/` (`INDEX.md` lists them; `FileS1_data_dictionary.md` defines every column) | `supplementary` |
+| Tables S1-S21, Figures S2-S4 | `supplementary/` (`INDEX.md` lists them; `FileS1_data_dictionary.md` defines every column) | `supplementary` |
 
 Tables 2 and 3 (settings and operators) and Figures 3 and S1 (grammar listings, from `grammars/*.bnf`) are text in
 the manuscript, not results. `fig_case_gegp.pdf`, `fig_ge_vs_gp.pdf`, `ge_vs_gp.tex` and `grammar_props.tex` are
@@ -199,14 +201,18 @@ python batch.py run   experiments/wine_quality_ge.yaml        # all seeds of a p
 | `wine_quality_*`, `line1_*`, `line2_*` | the main runs: baseline, FEC timing and FEC diagnostic, 17 datasets, GE and GP |
 | `phase_timing_*` | FEC timing runs that also time each phase of the evaluation (fingerprint, key, lookup, full evaluation) |
 | `instrumented_*` | FEC diagnostic runs that also record selection, memory, every hit, and an exact-match cache beside FEC |
+| `cache_compare_*` | no cache, exact-match cache, FEC 5% and both on six datasets, interleaved per seed, without (`cache_compare_*`) and with (`cache_compare_phase_*`) per-phase timing |
 | `pilot_small*` | the pipeline on the test tables |
 
 A full paper experiment takes days on a many-core server. `python results.py all` rebuilds `results/store/` from
 the run files in `results/`; it replaces the store, so keep a copy first. The run files of the paper are attached
 to the releases (`run_files_ge.tar.xz`, `run_files_gp.tar.xz`; `instrumented_runs_ge.tar.xz` and
-`instrumented_runs_gp.tar.xz` for the instrumented runs and their hit logs). Unpacked into the repository folder,
-`python batch.py check <experiment file>` and `python instrument.py check` confirm on them that every timing and
-diagnostic pair, and every instrumented run, evolved identically.
+`instrumented_runs_gp.tar.xz` for the instrumented runs and their hit logs; `cache_compare_runs.tar.xz` for the
+exact-cache comparison). Unpacked into the repository folder, `python batch.py check <experiment file>`,
+`python instrument.py check` and `python cache_compare.py check` confirm on them that every timing and diagnostic
+pair, every instrumented run and every run of the comparison evolved identically. The comparison's figures and
+Table S21 are rebuilt from `results/store/cache_compare.csv.gz` (one row per run), so step 3 needs none of these
+files.
 
 ## Contents
 
@@ -221,12 +227,13 @@ diagnostic pair, and every instrumented run, evolved identically.
 | `batch.py`, `experiment.py`, `experiments/` | the experiment files (datasets, seeds 30-59, fractions) and the batch runner |
 | `results.py`, `analysis.py` | the results store; the statistical tests (Wilcoxon, Holm, Benjamini-Hochberg, Bayesian) |
 | `phase_timing.py`, `instrument.py` | per-phase timing; instrumented diagnostic runs |
+| `cache_compare.py` | the comparison of FEC with an exact-match cache: its run check, table, Figures 11-12 and Table S21 |
 | `paper_tables.py`, `diagrams.py`, `figstyle.py` | every table, figure and number of the paper |
 | `example.py` | baseline, timing and diagnostic runs side by side |
 | `complexity.py` | PyCol dataset complexity measures |
 | `grape/` | GRAPE (de Lima et al., 2022), unchanged, with its BSD-3-Clause licence |
 | `data/` | recipes, provenance records (`corpus.json`), constant ranges, complexity; three small test tables |
-| `results/store/` | the results of the paper: `metrics.csv` (one row per dataset and configuration), `runs.csv.gz` (one row per run), `datasets.csv`, `phase_timing.csv.gz`, `instrumented_runs.csv`, `instrumented_generations.csv.gz` |
+| `results/store/` | the results of the paper: `metrics.csv` (one row per dataset and configuration), `runs.csv.gz` (one row per run), `datasets.csv`, `phase_timing.csv.gz`, `instrumented_runs.csv`, `instrumented_generations.csv.gz`, `cache_compare.csv.gz` |
 | `paper/` | the published tables, figures and supplementary files, as written by `paper_tables.py` |
 | `tests/` | pytest suite (runs on the small test tables) |
 

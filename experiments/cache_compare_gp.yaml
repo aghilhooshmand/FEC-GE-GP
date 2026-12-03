@@ -1,0 +1,10 @@
+# Timed comparison of no cache, exact-match cache, FEC 5 % and both, interleaved per seed; each run is
+# checked against its stored run of the same seed (python cache_compare.py check).
+name: cache_compare_gp
+algorithm: GP
+datasets: [wine_quality, electricity, covertype, dry_bean, sleep, accelerometer]
+seeds: 30-59
+fec: {samplers: [random], fractions: [0.05]}
+cache_compare: true
+params: {}
+hive: {workers: 40, max_busy: 0.10}

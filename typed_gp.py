@@ -281,7 +281,8 @@ def evolve(pset, compile_fn, points_train, points_test, p: dict, seed: int, eval
 
 
 def run(name: str, seed: int, params: dict | None = None, fec: dict | None = None,
-        save_individuals: bool = False, phase_timing: bool = False, instrument: bool = False) -> dict:
+        save_individuals: bool = False, phase_timing: bool = False, instrument: bool = False,
+        compare: bool = False, exact: bool = False) -> dict:
     """One typed-GP run: baseline, or FEC (same options as ge.run)."""
     overrides = dict(params or {})
     bad = [k for k in overrides if k not in PARAMS]
@@ -290,7 +291,7 @@ def run(name: str, seed: int, params: dict | None = None, fec: dict | None = Non
     p = {**PARAMS, **overrides}
     pset, args = primitive_set(name)
     compile_fn = make_compile(pset, args)
-    r = ge.start_run(name, seed, p, overrides, fec, compile_fn, phase_timing, instrument)
+    r = ge.start_run(name, seed, p, overrides, fec, compile_fn, phase_timing, instrument, compare, exact)
     individuals = [] if save_individuals else None
     rows, hof, n_evals = evolve(pset, compile_fn, r["train"], r["test"], p, seed, r["evaluate"], individuals)
     result = ge.finish_run("GP", name, seed, p, overrides, r, rows, hof.items[0], n_evals, compile_fn)
@@ -326,17 +327,26 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--save-individuals", action="store_true")
     r.add_argument("--phase-timing", action="store_true")
     r.add_argument("--instrument", action="store_true", help="instrumented FEC diagnostic run")
+    r.add_argument("--cache-compare", action="store_true", help="run of the timed cache comparison")
+    r.add_argument("--exact-cache", action="store_true", help="exact text cache (alone, or before FEC)")
     args = p.parse_args(argv)
     try:
         fec_opts = {"fraction": args.fraction, "diagnostic": args.diagnostic, "sampler": args.sampler,
                     "fps_cache": args.fps_cache} if args.fraction else None
         result = run(args.name, args.seed, parse_overrides(args.param), fec_opts, args.save_individuals,
-                     args.phase_timing, args.instrument)
+                     args.phase_timing, args.instrument, args.cache_compare, args.exact_cache)
         path = ge.save_result(result)
         print(f"{args.name} GP seed {args.seed}: train error {result['best_train_error']:.4f}, "
               f"test error {result['best_test_error']:.4f}, {result['wall_time_sec']:.1f} s -> {path}")
         print(f"best: {result['best_phenotype']}")
-        if args.phase_timing:                           # must reproduce the stored twin
+        if args.cache_compare:                          # must reproduce the stored twin
+            import cache_compare
+            t = cache_compare.check_twin(path)
+            print(f"twin check: {'ok' if t['ok'] else 'MISMATCH ' + ', '.join(t['mismatches'])} ({t['twin']})")
+            if not t["ok"]:
+                print(f"FAIL {args.name} seed {args.seed}: cache-compare run differs from its stored twin")
+                return 1
+        elif args.phase_timing:                         # must reproduce the stored twin
             import phase_timing
             t = phase_timing.check_twin(path)
             print(f"twin check: {'ok' if t['ok'] else 'MISMATCH ' + ', '.join(t['mismatches'])} ({t['twin']})")

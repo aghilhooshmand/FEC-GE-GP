@@ -9,7 +9,7 @@ without results is written with a visible \\RES mark, never dropped.
 Output, under the output folder (default: paper/, the published ones; FEC_PAPER_DIR overrides):
     tables/          LaTeX tables, numbers.tex (one macro per number in the text), the main-text figures (PDF)
                      and claims_check.txt (every statement of the text checked against the data: OK or FAIL)
-    supplementary/   Tables S1-S20 (CSV), Figures S1-S4 (PDF), INDEX.md, FileS1_data_dictionary.md and File S2 (PDF from supplementary_src)
+    supplementary/   Tables S1-S21 (CSV), Figures S1-S4 (PDF), INDEX.md, FileS1_data_dictionary.md and File S2 (PDF from supplementary_src)
 
     python paper_tables.py                  write everything into the output folder
     python paper_tables.py --out DIR        write into DIR/tables and DIR/supplementary instead
@@ -3200,6 +3200,8 @@ def numbers(corpus, metrics, props, out_tables, min_rows=0, all_metrics=None, **
     out.update(trajectory_numbers(keep, props=props))
     out["ConfigsPerAlg"] = str(3 * len(keep))                  # datasets x three fingerprint fractions
     out.update(exact_numbers(keep, props))
+    import cache_compare                                            # §5.7: timed exact cache
+    out.update(cache_compare.paper_numbers(keep, props, _tt)[0])
     out.update(fraction_tradeoff_numbers(ann))
     out.update(pair_numbers(metrics[metrics.dataset.isin(keep)]))
     for algo in ("GE", "GP"):
@@ -3834,6 +3836,8 @@ def claims(corpus, metrics, props, out_tables, min_rows=0, all_metrics=None, **_
     out += trajectory_claims(keep)
     out += abstract_claims(keep, props)
     out += exact_claims(keep, props)
+    import cache_compare
+    out += cache_compare.paper_numbers(keep, props, _tt)[1]
     out += gegp_equivalent_claims(annotated(metrics[metrics.dataset.isin(keep)]), props)
     tt = gegp_train_test()
     if tt:
@@ -4011,6 +4015,15 @@ GENERATED["TableS20_divergence.csv"] = (
     "of distinct programs or average phenotype length differ); median generation of the separation; at the last "
     "generation, the mean absolute and the mean signed difference, FEC minus baseline, of the best training error and "
     "the mean signed difference of its test error, in percentage points.")
+GENERATED["TableS21_exact_cache.csv"] = (
+    "Table S21", "FEC compared with an exact cache",
+    "Per algorithm, dataset and method (no cache, exact cache, FEC 5%, exact cache + FEC 5%; six datasets, 30 seeds, "
+    "random fingerprint rows): median wall and evaluation time; evaluator calls, full evaluations, fingerprint "
+    "evaluations, exact hits and fingerprint-only hits (medians per run); share of calls answered by a cache; program "
+    "size; whole-run and evaluation-time speedups over no cache and over the exact cache (median of per-seed ratios, "
+    "95% bootstrap interval, Holm-adjusted Wilcoxon p); change in test accuracy and peak memory against no cache; and, "
+    "from the phase-timed runs of the same seeds, the share of the run spent on fingerprints and on exact-cache keys, "
+    "and the evaluation time FEC 5% saved per second of fingerprint and cache work.")
 SID = r"\b(Figure|Table|File) S(\d+)\b"
 
 
@@ -4138,6 +4151,38 @@ _SEEDS = "over the 30 paired seeds"
 _BAYES = ("posterior probability from the Bayesian correlated t-test over the paired seeds (Nadeau-Bengio "
           "variance correction)")
 COLUMN_DOC = {                        # one meaning per column name, shared by every file that has the column
+    'seeds': 'Number of paired seeds (runs) behind the row.',
+    'method': 'Fitness evaluator: no cache; exact cache (keyed on the program text, checked before compiling); FEC 5% (fingerprint of 5% random training rows); exact cache + FEC 5% (exact cache checked first, fingerprint only for a new text).',
+    'wall_time_s': 'Table S21: median whole-run wall time over the seeds (s).',
+    'eval_time_s': 'Table S21: median fitness-evaluation time over the seeds (s): from the evaluator receiving a program to its fitness being ready, cache work included.',
+    'evaluator_calls': 'Table S21: median number of fitness requests per run (every program evaluated, cached or not).',
+    'full_evals': 'Table S21: median number of evaluations on the full training data per run.',
+    'fingerprint_evals': 'Table S21: median number of evaluations on the fingerprint rows per run.',
+    'exact_hits': 'Table S21: median number of requests answered by the exact cache per run.',
+    'fingerprint_hits': 'Table S21: median number of requests answered by the fingerprint cache per run (for exact cache + FEC 5%: hits the exact cache did not find).',
+    'reuse_share': 'Table S21: median share of requests answered by a cache (exact_hits + fingerprint_hits) / evaluator_calls.',
+    'operators_per_program': 'Table S21: mean number of operators per program in the population, mean over generations and seeds.',
+    'test_acc_diff_pp': 'Table S21: median over seeds of the test-accuracy difference, method minus no cache, same seed (percentage points).',
+    'peak_rss_ratio': 'Table S21: median over seeds of the peak resident memory of the whole process, method / no cache, same seed.',
+    'fingerprint_time_share': 'Table S21: median share of the run time spent evaluating programs on the fingerprint rows and building fingerprint keys (phase-timed runs).',
+    'exact_key_time_share': 'Table S21: median share of the run time spent building exact-cache keys and looking them up (phase-timed runs).',
+    'eval_saved_per_fp_second': 'Table S21, FEC 5% rows: median over seeds of (full-evaluation and compile time of no cache minus that of FEC 5%) / (fingerprint and cache-lookup time of FEC 5%), phase-timed runs; above 1: the fingerprint saved more than it cost.',
+    'speedup_wall_vs_none': 'Table S21: median over seeds of the per-seed ratio whole-run wall time of no cache / that of the method (above 1: the method is faster).',
+    'speedup_wall_vs_none_lo': 'Table S21: lower end of the 95% bootstrap interval of speedup_wall_vs_none (2000 resamples).',
+    'speedup_wall_vs_none_hi': 'Table S21: upper end of the 95% bootstrap interval of speedup_wall_vs_none.',
+    'p_holm_wall_vs_none': 'Table S21: Wilcoxon signed-rank p-value of the log per-seed ratios behind speedup_wall_vs_none, Holm-adjusted over the six datasets of one algorithm.',
+    'speedup_wall_vs_exact': 'Table S21: median over seeds of the per-seed ratio whole-run wall time of the exact cache / that of the method (above 1: the method is faster).',
+    'speedup_wall_vs_exact_lo': 'Table S21: lower end of the 95% bootstrap interval of speedup_wall_vs_exact (2000 resamples).',
+    'speedup_wall_vs_exact_hi': 'Table S21: upper end of the 95% bootstrap interval of speedup_wall_vs_exact.',
+    'p_holm_wall_vs_exact': 'Table S21: Wilcoxon signed-rank p-value of the log per-seed ratios behind speedup_wall_vs_exact, Holm-adjusted over the six datasets of one algorithm.',
+    'speedup_eval_vs_none': 'Table S21: median over seeds of the per-seed ratio fitness-evaluation time of no cache / that of the method (above 1: the method is faster).',
+    'speedup_eval_vs_none_lo': 'Table S21: lower end of the 95% bootstrap interval of speedup_eval_vs_none (2000 resamples).',
+    'speedup_eval_vs_none_hi': 'Table S21: upper end of the 95% bootstrap interval of speedup_eval_vs_none.',
+    'p_holm_eval_vs_none': 'Table S21: Wilcoxon signed-rank p-value of the log per-seed ratios behind speedup_eval_vs_none, Holm-adjusted over the six datasets of one algorithm.',
+    'speedup_eval_vs_exact': 'Table S21: median over seeds of the per-seed ratio fitness-evaluation time of the exact cache / that of the method (above 1: the method is faster).',
+    'speedup_eval_vs_exact_lo': 'Table S21: lower end of the 95% bootstrap interval of speedup_eval_vs_exact (2000 resamples).',
+    'speedup_eval_vs_exact_hi': 'Table S21: upper end of the 95% bootstrap interval of speedup_eval_vs_exact.',
+    'p_holm_eval_vs_exact': 'Table S21: Wilcoxon signed-rank p-value of the log per-seed ratios behind speedup_eval_vs_exact, Holm-adjusted over the six datasets of one algorithm.',
     "eval_saved_s": "Seconds of fitness evaluation saved per run: mean baseline evaluation time minus mean FEC "
                     "evaluation time (timing runs); negative: FEC slower.",
     "wall_saved_s": "Seconds of whole-run wall time saved per run: mean baseline wall time minus mean FEC wall time "
@@ -4409,6 +4454,10 @@ def supplementary(corpus, metrics, props, out_tables, out_supp, manuscript: Path
     traj = trajectory_table(set(in_text.dataset))
     written.append(write(out_supp, "TableS20_divergence.csv", "no data\n" if traj.empty else
                          traj.to_csv(index=False, float_format="%.4g")))
+    import cache_compare                                               # Table S21: §5.7, exact cache
+    s21 = cache_compare.supp_table(props)
+    written.append(write(out_supp, "TableS21_exact_cache.csv", "no data\n" if s21.empty else
+                         s21.to_csv(index=False, float_format="%.4g")))
     written.append(write(out_supp, "FileS1_data_dictionary.md", data_dictionary(out_supp)))   # every CSV above
     preamble, rows = read_index(folder / "INDEX.md")
     by_file = {r["file"]: r for r in rows}
@@ -4925,7 +4974,7 @@ def _mc_limit_claims(ge, pr, c, sec) -> list[tuple[str, str, bool]]:
 
 
 def mc_figure(corpus, metrics, props, out_tables, **_) -> list[Path]:
-    """fig_case_mc.pdf (§6.5): GE on the multiclass and the binary table over the generations, diagnostic runs of
+    """fig_case_mc.pdf (§6.3): GE on the multiclass and the binary table over the generations, diagnostic runs of
     the three fractions pooled: program size, hit rate, size of a hit program relative to a missed one, and the
     share of the evaluation work the hits avoided."""
     if not mc_ready(metrics, props):
@@ -5560,6 +5609,7 @@ def conclusion_numbers(ann: pd.DataFrame) -> dict:
         o1 = g[g.fraction.round(2) == 0.01]
         out[f"{algo}FastOneAll"], out[f"{algo}FastOneN"] = str(int((o1.speed == "faster").sum())), str(len(o1))
         out[f"{algo}FastOneMedianST"] = f"{o1.S_T.median():.2f}"
+        out[f"{algo}WallOneMedian"] = f"{o1.S_wall.median():.2f}"      # same 17 configs as FastOneMedianST
         out[f"{algo}NotFastOneNames"] = _names(sorted(o1[o1.speed != "faster"].dataset))
         small, large = _ends(ann, algo)[0], size_groups(ann, algo)["Large"]     # the large group of §6.2
         for name, names in (("Smallest", small), ("Largest", large)):
@@ -5913,10 +5963,20 @@ def diagram_figures(out_tables, **_) -> list[Path]:
     return diagrams.build(out_tables)
 
 
+def cache_figures(out_tables, **_) -> list[Path]:
+    """Figures 11 and 12: FEC compared with an exact cache (where the run time goes; speedups and reuse)."""
+    import cache_compare
+    if cache_compare.table().empty:
+        return []
+    return [cache_compare.time_figure(out_tables / "fig_cache_time.pdf"),
+            cache_compare.figure(out_tables / "fig_cache_compare.pdf", "wall_time_sec",
+                                 list(cache_compare.PAPER_DATASETS))]
+
+
 BUILDERS: list = [diagram_figures, corpus_tables, outcome_map_tables, summary_table, size_figure, case_figures, mc_figure,
                    fraction_tradeoff_figure, pair_figures, ge_vs_gp_figure,
                    ge_vs_gp_table, size_pair_table, size_pair_figure, hit_kinds_figure, severity_table,
-                   dynamics_figures, numbers, claims,
+                   dynamics_figures, cache_figures, numbers, claims,
                    supplementary]
 
 
@@ -5934,7 +5994,7 @@ def supplementary_figures(corpus, metrics, props, out_tables, out_supp, **_) -> 
 
 # Every builder that draws a figure; `python paper_tables.py --figures --out DIR` runs only these.
 FIGURE_BUILDERS: list = [diagram_figures, size_figure, case_figures, mc_figure, fraction_tradeoff_figure, pair_figures,
-                         ge_vs_gp_figure, size_pair_figure, hit_kinds_figure, dynamics_figures, supplementary_figures]
+                         ge_vs_gp_figure, size_pair_figure, hit_kinds_figure, dynamics_figures, cache_figures, supplementary_figures]
 
 
 STORE_INPUTS = ("metrics.csv", "datasets.csv", "runs.csv", "generations.csv", "phase_timing.csv",
@@ -5961,7 +6021,7 @@ def main(argv: list[str] | None = None) -> int:
               + ", ".join(f"{n}(.gz)" for n in missing) + "\n"
               "generations.csv.gz is attached to the release; download it with\n"
               "  curl -L -o results/store/generations.csv.gz "
-              "https://github.com/aghilhooshmand/FEC-GE-GP/releases/download/v1.2.0/generations.csv.gz",
+              "https://github.com/aghilhooshmand/FEC-GE-GP/releases/download/v1.3.0/generations.csv.gz",
               file=sys.stderr)
         return 1
     try:
